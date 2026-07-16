@@ -1,0 +1,62 @@
+{
+  "name": "AI Tutor Chat (Discord via webhook)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "tutor-chat",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-tutor",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [0, 0],
+      "webhookId": "tutor-chat"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://tutor-core:8090/chat",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ user_id: $json.user_id || $json.body?.user_id, username: $json.username || $json.body?.username, message: $json.message || $json.body?.message, platform: $json.platform || $json.body?.platform || 'discord', channel_id: $json.channel_id || $json.body?.channel_id, session_id: $json.session_id || $json.body?.session_id }) }}",
+        "options": {
+          "timeout": 180000
+        }
+      },
+      "id": "http-tutor-core",
+      "name": "Tutor Core",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [280, 0]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { reply: $json.reply, learner_id: $json.learner_id, provider: $json.provider, tools_used: $json.tools_used } }}",
+        "options": {}
+      },
+      "id": "respond",
+      "name": "Respond to Discord",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [560, 0]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [[{ "node": "Tutor Core", "type": "main", "index": 0 }]]
+    },
+    "Tutor Core": {
+      "main": [[{ "node": "Respond to Discord", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": true
+  }
+}

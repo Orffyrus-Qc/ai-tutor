@@ -1,0 +1,14 @@
+.env
+.env.*
+!.env.example
+data/
+tmp/
+sandbox/runs/*
+!sandbox/runs/.gitkeep
+*.log
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
+*.sqlite
+*.db

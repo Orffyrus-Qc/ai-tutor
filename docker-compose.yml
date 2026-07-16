@@ -1,0 +1,165 @@
+# AI Tutor — Plan B
+# Discord + personal memory + sandbox (internet ON) + n8n
+# Data on W:\ai-tutor
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: tutor-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-tutor}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-tutor_change_me_please}
+      POSTGRES_DB: ${POSTGRES_DB:-tutor}
+    volumes:
+      - W:/ai-tutor/data/postgres:/var/lib/postgresql/data
+      - W:/ai-tutor/init-db:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-tutor} -d ${POSTGRES_DB:-tutor}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - tutor-net
+
+  qdrant:
+    image: qdrant/qdrant:v1.13.2
+    container_name: tutor-qdrant
+    restart: unless-stopped
+    volumes:
+      - W:/ai-tutor/data/qdrant:/qdrant/storage
+    ports:
+      - "6333:6333"
+      - "6334:6334"
+    networks:
+      - tutor-net
+
+  sandbox:
+    build:
+      context: ./sandbox/runner
+      dockerfile: Dockerfile
+    container_name: tutor-sandbox
+    restart: unless-stopped
+    environment:
+      SANDBOX_TIMEOUT_SEC: ${SANDBOX_TIMEOUT_SEC:-30}
+      SANDBOX_MEMORY_MB: ${SANDBOX_MEMORY_MB:-512}
+      SANDBOX_CPUS: ${SANDBOX_CPUS:-1}
+      SANDBOX_NETWORK_ENABLED: ${SANDBOX_NETWORK_ENABLED:-true}
+      RUNS_HOST_PATH: W:/ai-tutor/sandbox/runs
+      RUNS_PATH: /runs
+    volumes:
+      - W:/ai-tutor/sandbox/runs:/runs
+      - //var/run/docker.sock:/var/run/docker.sock
+    ports:
+      - "8089:8080"
+    networks:
+      - tutor-net
+
+  tutor-core:
+    build:
+      context: ./tutor-core
+      dockerfile: Dockerfile
+    container_name: tutor-core
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      sandbox:
+        condition: service_started
+      qdrant:
+        condition: service_started
+    environment:
+      TUTOR_DB_HOST: postgres
+      TUTOR_DB_PORT: 5432
+      TUTOR_DB_NAME: tutor
+      TUTOR_DB_USER: ${POSTGRES_USER:-tutor}
+      TUTOR_DB_PASSWORD: ${POSTGRES_PASSWORD:-tutor_change_me_please}
+      SANDBOX_URL: http://sandbox:8080
+      QDRANT_URL: http://qdrant:6333
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      XAI_API_KEY: ${XAI_API_KEY:-}
+      LLM_PROVIDER: ${LLM_PROVIDER:-ollama}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.0-flash}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:14b}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "8090:8090"
+    networks:
+      - tutor-net
+
+  n8n:
+    image: n8nio/n8n:latest
+    container_name: tutor-n8n
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      tutor-core:
+        condition: service_started
+    environment:
+      DB_TYPE: postgresdb
+      DB_POSTGRESDB_HOST: postgres
+      DB_POSTGRESDB_PORT: 5432
+      DB_POSTGRESDB_DATABASE: n8n
+      DB_POSTGRESDB_USER: ${POSTGRES_USER:-tutor}
+      DB_POSTGRESDB_PASSWORD: ${POSTGRES_PASSWORD:-tutor_change_me_please}
+      N8N_HOST: ${N8N_HOST:-localhost}
+      N8N_PORT: 5678
+      N8N_PROTOCOL: ${N8N_PROTOCOL:-http}
+      WEBHOOK_URL: ${WEBHOOK_URL:-http://localhost:5679/}
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:-change_me_to_a_long_random_string_32chars}
+      GENERIC_TIMEZONE: ${GENERIC_TIMEZONE:-UTC}
+      TZ: ${TZ:-UTC}
+      TUTOR_CORE_URL: http://tutor-core:8090
+      SANDBOX_URL: http://sandbox:8080
+      QDRANT_URL: http://qdrant:6333
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      XAI_API_KEY: ${XAI_API_KEY:-}
+      DISCORD_BOT_TOKEN: ${DISCORD_BOT_TOKEN:-}
+      DISCORD_CHANNEL_ID: ${DISCORD_CHANNEL_ID:-}
+      EXECUTIONS_DATA_PRUNE: "true"
+      EXECUTIONS_DATA_MAX_AGE: 168
+      N8N_DIAGNOSTICS_ENABLED: "false"
+    volumes:
+      - W:/ai-tutor/data/n8n:/home/node/.n8n
+      - W:/ai-tutor/docs:/docs:ro
+      - W:/ai-tutor/n8n/workflows:/import/workflows:ro
+    ports:
+      # 5678 already used by your existing n8n container
+      - "5679:5678"
+    networks:
+      - tutor-net
+
+  discord-bridge:
+    build:
+      context: ./discord-bridge
+      dockerfile: Dockerfile
+    container_name: tutor-discord
+    restart: unless-stopped
+    depends_on:
+      - tutor-core
+    environment:
+      DISCORD_BOT_TOKEN: ${DISCORD_BOT_TOKEN:-}
+      DISCORD_CHANNEL_ID: ${DISCORD_CHANNEL_ID:-}
+      DISCORD_CHANNEL_NAME: ${DISCORD_CHANNEL_NAME:-TechCrafters}
+      DISCORD_MENTION_ONLY: ${DISCORD_MENTION_ONLY:-false}
+      DISCORD_COMMAND_PREFIX: ${DISCORD_COMMAND_PREFIX:-!tutor}
+      # Direct to tutor-core (reliable). Set USE_N8N=true to route via n8n webhook.
+      USE_N8N: ${USE_N8N:-false}
+      N8N_WEBHOOK_URL: ${N8N_WEBHOOK_URL:-http://n8n:5678/webhook/tutor-chat}
+      TUTOR_CORE_URL: ${TUTOR_CORE_URL:-http://tutor-core:8090/chat}
+      N8N_TIMEOUT_SEC: ${N8N_TIMEOUT_SEC:-300}
+    networks:
+      - tutor-net
+    # start with: docker compose up -d discord-bridge  (after token is set)
+
+networks:
+  tutor-net:
+    name: tutor-net
+    driver: bridge
