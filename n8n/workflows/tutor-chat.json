@@ -1,5 +1,6 @@
 {
   "name": "AI Tutor Chat (Discord via webhook)",
+  "active": false,
   "nodes": [
     {
       "parameters": {

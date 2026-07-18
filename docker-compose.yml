@@ -85,10 +85,45 @@ services:
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.0-flash}
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:14b}
+      SKILLS_DIR: /skills
+      FINETUNE_OUT_DIR: /data/finetune
+      AUTO_MEMORY_EXTRACT: ${AUTO_MEMORY_EXTRACT:-true}
+      CAPTURE_FINETUNE_EXAMPLES: ${CAPTURE_FINETUNE_EXAMPLES:-true}
+    volumes:
+      - W:/ai-tutor/data/skills:/skills
+      - W:/ai-tutor/data/finetune:/data/finetune
+      - W:/ai-tutor/tutor-core/skills:/skills-default:ro
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:
       - "8090:8090"
+    networks:
+      - tutor-net
+
+  # When CPU/GPU stay low for a while, grow private TechCrafters knowledge
+  idle-grower:
+    build:
+      context: ./idle-grower
+      dockerfile: Dockerfile
+    container_name: tutor-idle-grower
+    restart: unless-stopped
+    depends_on:
+      tutor-core:
+        condition: service_started
+    environment:
+      TUTOR_CORE_URL: http://tutor-core:8090
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      IDLE_GROWER_ENABLED: ${IDLE_GROWER_ENABLED:-true}
+      IDLE_SAMPLE_INTERVAL_SEC: ${IDLE_SAMPLE_INTERVAL_SEC:-30}
+      IDLE_SAMPLES_REQUIRED: ${IDLE_SAMPLES_REQUIRED:-6}
+      IDLE_CPU_MAX_PCT: ${IDLE_CPU_MAX_PCT:-30}
+      IDLE_GPU_MAX_PCT: ${IDLE_GPU_MAX_PCT:-25}
+      IDLE_GROW_COOLDOWN_SEC: ${IDLE_GROW_COOLDOWN_SEC:-3600}
+      IDLE_REQUIRE_GPU: ${IDLE_REQUIRE_GPU:-false}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    # Optional: pass through NVIDIA runtime if host has GPU + nvidia-container-toolkit
+    # runtime: nvidia
     networks:
       - tutor-net
 
